@@ -151,7 +151,7 @@ export function generateExercise(exercise: Exercise) {
     issues.push('Manuset är på svenska. Kontrollera hur rättighetsinformationen ska ges på språket som angivits.');
   }
   const procedureSupported = exercise.interviewDate === rightsCheckedOn;
-  if (!procedureSupported) issues.push(ättighetsmodulen har kontrollerats för ${rightsCheckedOn}. Ange det datumet för att öva med versionens rättighetsmanus.`);
+  if (!procedureSupported) issues.push(`Rättighetsmodulen har kontrollerats för ${rightsCheckedOn}. Ange det datumet för att öva med versionens rättighetsmanus.`);
   if (validIsoDay(exercise.interviewDate) && exercise.suspicions.some(({ time }) =>
     time.kind !== 'unknown' && ((validIsoDay(time.startDate) && time.startDate > exercise.interviewDate) ||
       (time.kind === 'interval' && validIsoDay(time.endDate) && time.endDate > exercise.interviewDate)))) {

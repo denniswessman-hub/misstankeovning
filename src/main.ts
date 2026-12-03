@@ -156,7 +156,7 @@ function renderPersonal() {
     <fieldset class="mode-group"><legend>Förhörsläge</legend><div class="mode-options">${modeChoices}</div></fieldset>
     ${inCustody ? '<p class="notice">Öva även informationen som ska lämnas i samband med frihetsberövandet. Ange grunden som övningsfallet ger.</p>' : ''}
     <div class="grid">
-      ${field('Förhörsdatum', 'interviewDate', exercise.interviewDate, { type: 'date', help: ättighetsmodulens kontrollerade datum är ${rightsCheckedOn}.` })}
+      ${field('Förhörsdatum', 'interviewDate', exercise.interviewDate, { type: 'date', help: `Rättighetsmodulens kontrollerade datum är ${rightsCheckedOn}.` })}
       ${inCustody ? field('Förhörstid', 'interviewTime', rights.interviewTime ?? '', { group: 'rights', type: 'datetime-local' }) : ''}
       ${inCustody ? field(rights.mode === 'arrested' ? 'Tid för gripandet' : 'Tid för verkställighet', 'custodyTime', rights.custodyTime ?? '', { group: 'rights', type: 'datetime-local' }) : ''}
       ${inCustody ? field('Brott som ligger till grund för frihetsberövandet', 'custodyOffence', rights.custodyOffence ?? '', { group: 'rights' }) : ''}
