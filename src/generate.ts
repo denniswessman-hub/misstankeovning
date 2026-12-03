@@ -2,7 +2,7 @@ import { codes, resolveCode } from './codes.ts';
 import { laws } from './model.ts';
 import type { Exercise, OffenceTime, Suspicion } from './model.ts';
 import { buildRights, rightsCheckedOn } from './rights.ts';
-import { describeTemplate, templates } from './templates.ts';
+import { describeTemplate, noticeFragment, templates } from './templates.ts';
 import type { OffenceTemplate } from './templates.ts';
 
 export type CheckStatus = 'described' | 'missing' | 'contradiction' | 'legal-review';
@@ -38,9 +38,12 @@ function displayDate(value: string) {
 
 const validClock = (value: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 const unknownValue = (value: string) => /^(okänd(t|a)?|uppgift saknas|vet inte|ej angivet|[-–—])\.?$/i.test(value.trim());
-const present = (value?: string) => Boolean(value?.trim() && !unknownValue(value));
+const present = (value?: string) => {
+  const fragment = noticeFragment(value);
+  return Boolean(fragment && !unknownValue(fragment));
+};
 const plain = (value = '') => value.trim().replace(/\s+/g, ' ');
-const sentence = (value: string) => /[.!?]$/.test(value) ? value : value + '.';
+const sentence = (value: string) => value + '.';
 const checkStatus = (value?: string) => present(value) ? 'described' : 'missing';
 
 function dayAndTime(day: string, time: string) {
@@ -114,23 +117,27 @@ export function inspectSuspicion(suspicion: Suspicion): SuspicionResult {
   const title = template?.title ?? (plain(suspicion.manualTitle) || 'Rubricering behöver kontrolleras');
   const citation = template?.citation ?? hint?.references.join(' · ') ?? '';
   const checks = checkTime(suspicion, template);
+  const town = noticeFragment(suspicion.town);
+  const location = noticeFragment(suspicion.location);
   checks.push({
     label: 'Gärningsplats', help: 'Ange ort och konkret plats i den mån övningsuppgifterna medger det. Markera en okänd del som okänd.',
-    status: suspicion.town.trim() && suspicion.location.trim() && (present(suspicion.town) || present(suspicion.location)) ? 'described' : 'missing',
+    status: town && location && (present(town) || present(location)) ? 'described' : 'missing',
     values: [{ label: 'Ort', value: plain(suspicion.town) }, { label: 'Plats', value: plain(suspicion.location) }],
   });
-  const place = [plain(suspicion.location) || '[plats saknas]', plain(suspicion.town) || '[ort saknas]'].join(', ');
+  const place = [location || '[plats saknas]', town || '[ort saknas]'].join(', ');
+  const whenAndWhere = `${describeTime(suspicion.time)} (${place})`;
   let spoken = '';
   if (template) {
     checks.push(...checkFields(suspicion, template));
     if (checks.find(row => row.label === 'Tillämplig lydelse på gärningsdagen')?.status === 'described') {
-      spoken = `Du är misstänkt för ${template.title.toLocaleLowerCase('sv-SE')}, ${describeTime(suspicion.time)}, på följande plats: ${place}. ${describeTemplate(template, suspicion.fields)}`;
+      const [conduct, particulars] = describeTemplate(template, suspicion.fields);
+      spoken = `Du är misstänkt för ${template.title.toLocaleLowerCase('sv-SE')} ${whenAndWhere} genom att ha ${sentence(conduct)} ${sentence(particulars)}`;
     } else {
-      spoken = `[Misstanke om ${template.title}: kontrollera vilken laglydelse som gällde vid gärningen.] ${sentence(`Övningsuppgift om tid och plats: ${describeTime(suspicion.time)}, ${place}`)}`;
+      spoken = `För misstanken om ${template.title.toLocaleLowerCase('sv-SE')}, kontrollera vilken laglydelse som gällde vid gärningen. Tid och plats enligt övningsuppgiften är ${sentence(whenAndWhere)}`;
     }
   } else {
     checks.push({ label: 'Brottsmall', help: 'Manuell övningsuppgift. Rubricering, lagrum, rekvisit, brottsform och gärningsbeskrivning behöver granskas separat.', status: 'legal-review', values: [] });
-    spoken = `[Gärningsbeskrivning för rättslig kontroll: ${title}.] ${sentence(`Övningsuppgift om tid och plats: ${describeTime(suspicion.time)}, ${place}`)} ${plain(suspicion.manualAct) || '[påstådd gärning saknas]'}`;
+    spoken = `Arbetsutkast för rättslig kontroll av ${noticeFragment(suspicion.manualTitle) || '[rubricering saknas]'} ${sentence(whenAndWhere)} Påstådd gärning enligt övningsuppgiften (${noticeFragment(suspicion.manualAct) || '[uppgift saknas]'}).`;
   }
   return { title, template, citation, code, checks, spoken };
 }
@@ -146,6 +153,7 @@ export function generateExercise(exercise: Exercise) {
     hasManualVariant ? exercise.rights.leniencyEligibility ?? 'unresolved' : 'unresolved';
   const rights = buildRights({ ...exercise.rights, leniencyEligibility });
   const issues = [...rights.issues];
+  const suspicionIssues: string[] = [];
   if (!present(exercise.name)) issues.push('Fyll i ett påhittat namn.');
   if (present(exercise.rights.language) && !/^svenska$/i.test(exercise.rights.language!.trim()) && exercise.rights.interpreter === 'not-needed') {
     issues.push('Manuset är på svenska. Kontrollera hur rättighetsinformationen ska ges på språket som angivits.');
@@ -155,7 +163,7 @@ export function generateExercise(exercise: Exercise) {
   if (validIsoDay(exercise.interviewDate) && exercise.suspicions.some(({ time }) =>
     time.kind !== 'unknown' && ((validIsoDay(time.startDate) && time.startDate > exercise.interviewDate) ||
       (time.kind === 'interval' && validIsoDay(time.endDate) && time.endDate > exercise.interviewDate)))) {
-    issues.push('Minst en gärningstid infaller efter förhöret. Kontrollera datumen.');
+    suspicionIssues.push('Minst en gärningstid infaller efter förhöret. Kontrollera datumen.');
   }
   if (exercise.rights.mode !== 'ordinary' && exercise.rights.custodyTime && exercise.rights.interviewTime &&
     /^\d{4}-\d{2}-\d{2}T/.test(exercise.rights.custodyTime) && /^\d{4}-\d{2}-\d{2}T/.test(exercise.rights.interviewTime) &&
@@ -168,8 +176,9 @@ export function generateExercise(exercise: Exercise) {
   }
   if (exercise.suspicions.some(item => item.templateId === 'narkotika-innehav') &&
     exercise.suspicions.some(item => item.templateId === 'narkotika-bruk')) {
-    issues.push('Kontrollera om innehavet och bruket gäller samma narkotikaparti. Eget bruk av en del av det egna straffbara innehavet kan omfattas av innehavsbrottet (NJA 2017 s. 415).');
+    suspicionIssues.push('Kontrollera om innehavet och bruket gäller samma narkotikaparti. Eget bruk av en del av det egna straffbara innehavet kan omfattas av innehavsbrottet (NJA 2017 s. 415).');
   }
+  issues.push(...suspicionIssues);
   const codeUnclear = suspicions.some(item => item.code.status !== 'selected');
   const blocked = !rights.ageSupported || !procedureSupported;
   const incomplete = blocked || issues.length > 0 || suspicions.some(item => item.checks.some(row => row.status !== 'described'));
@@ -182,7 +191,7 @@ export function generateExercise(exercise: Exercise) {
   ];
   const status = blocked ? 'Manusstöd begränsat' : incomplete ? 'Ofullständigt övningsutkast' : codeUnclear ? 'Övningsutkast – kod ej fastställd' : 'Övningsmanus';
   return {
-    suspicions, codeUnclear, blocked, incomplete, status, sections, rights, issues, suspicionText,
+    suspicions, codeUnclear, blocked, incomplete, status, sections, rights, issues, suspicionIssues, suspicionText,
     fullText: sections.flatMap(section => section.lines).join('\n\n'),
   };
 }

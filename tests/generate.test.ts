@@ -147,6 +147,105 @@ test('Rattfylleri hanterar enheter och får inga mätvärden från screening', (
   assert(inspectSuspicion(suspicion).checks.some(row => row.status === 'contradiction'));
 });
 
+const noticeSentences = new Intl.Segmenter('sv', { granularity: 'sentence' });
+
+test('Alla brottsmallar delger gärningen och rekvisiten i två meningar', () => {
+  const theft = {
+    property: 'en mössa', owner: 'Butik Exempel', action: 'Mössan fördes förbi sista kassorna.',
+    noPermission: 'Butiken gav inget tillstånd.', loss: 'att butiken förlorade mössan', value: '125 kronor',
+    intent: 'avsåg att behålla mössan', gradeFacts: 'Vald grad behöver bedömas i övningsfallet.',
+  };
+  const possession = {
+    substance: 'cannabis', action: 'Preparatet låg i din jackficka för eget bruk.', amount: '2 gram',
+    permission: 'without', permissionFacts: 'Ingen ordination fanns.', intent: 'visste vad som låg i fickan', gradeFacts: 'Mängden anges i övningsfallet.',
+  };
+  const driving = {
+    vehicle: 'en grå personbil', driving: 'Du körde längs Parkvägen.', intent: 'medvetet körde bilen',
+    gradeFacts: 'Färden var kort.',
+  };
+  const cases: Record<string, { fields: Record<string, string>; parts: string[] }> = {
+    misshandel: {
+      fields: adultExercise().suspicions[0].fields,
+      parts: ['slagit Sam med öppen hand', 'Sam Exempel', 'smärta i kinden', 'slog avsiktligt'],
+    },
+    'olaga-hot': {
+      fields: {
+        target: 'Sam Exempel', delivery: 'ett meddelande som Sam läste', threat: 'Jag slår dig! Förstår du?',
+        threatAct: 'att slå Sam', fearFacts: 'Du väntade utanför bostaden.',
+        intent: 'avsåg att Sam skulle läsa hotet', gradeFacts: 'Ett hot framfördes direkt.',
+      },
+      parts: ['Sam Exempel', 'meddelande som Sam läste', 'Jag slår dig – Förstår du', 'att slå Sam', 'allvarlig rädsla', 'väntade utanför bostaden', 'avsåg att Sam skulle läsa hotet'],
+    },
+    stold: { fields: theft, parts: ['förbi sista kassorna', 'en mössa', 'Butik Exempel', 'olovligt', 'inget tillstånd', 'förlorade mössan', '125 kronor', 'avsåg att behålla'] },
+    'ringa-stold': { fields: theft, parts: ['förbi sista kassorna', 'en mössa', 'Butik Exempel', 'olovligt', 'inget tillstånd', 'förlorade mössan', '125 kronor', 'avsåg att behålla'] },
+    skadegorelse: {
+      fields: {
+        action: 'kastat en sten', property: 'glasrutan', damage: 'en spricka', rightsHolder: 'Sam Exempel',
+        detriment: 'Sam äger rutan och fick bekosta ett byte.', intent: 'avsåg att slå sönder rutan', gradeFacts: 'En ruta skadades.',
+      },
+      parts: ['kastat en sten', 'glasrutan', 'orsakat en spricka', 'Sam Exempel', 'bekosta ett byte', 'avsåg att slå sönder rutan'],
+    },
+    'narkotika-innehav': { fields: possession, parts: ['olovligen innehaft cannabis', 'jackficka för eget bruk', '2 gram', 'Ingen ordination fanns', 'visste vad som låg i fickan'] },
+    'narkotika-bruk': {
+      fields: { ...possession, action: 'Du rökte preparatet utanför entrén.', intent: 'intog preparatet medvetet' },
+      parts: ['olovligen brukat cannabis', 'rökte preparatet', '2 gram', 'Ingen ordination fanns', 'intog preparatet medvetet'],
+    },
+    'olovlig-korning': {
+      fields: { ...driving, vehicle: 'en grå bil', licence: 'missing', licenceFacts: 'Du hade aldrig haft behörighet B.', intent: 'visste att behörigheten saknades' },
+      parts: ['grå bil', 'körde längs Parkvägen', 'saknat giltig behörighet B', 'aldrig haft behörighet B', 'visste att behörigheten saknades'],
+    },
+    'rattfylleri-alkohol': {
+      fields: {
+        ...driving, intake: 'druckit starköl', bloodAlcohol: '0.27', breathAlcohol: '0,14', bloodSampleTime: 'klockan 19.01',
+        concentrationTiming: 'Proven togs efter färden. Ingen ytterligare alkohol dracks.', screening: 'Separat sållningsprov.',
+      },
+      parts: ['grå personbil', 'körde längs Parkvägen', 'druckit starköl', '0,27 promille', '0,14 mg/l', '19.01', 'Proven togs efter färden', 'Ingen ytterligare alkohol dracks', 'medvetet körde bilen'],
+    },
+    'rattfylleri-narkotika': {
+      fields: {
+        ...driving, intake: 'brukat amfetamin', bloodSubstance: 'amfetamin',
+        bloodReport: 'Analysen visade ämnet strax efter färden.', bloodSampleTime: 'klockan 19.04',
+        permission: 'without', permissionFacts: 'Du hade inget recept.', screening: 'Separat sållningsprov.',
+      },
+      parts: ['grå personbil', 'körde längs Parkvägen', 'brukat amfetamin', 'påvisat amfetamin', 'Analysen visade ämnet strax efter färden', '19.04', 'utan eller utanför behörig ordination', 'inget recept', 'medvetet körde bilen'],
+    },
+  };
+  for (const template of templates) {
+    const suspicion = adultExercise().suspicions[0];
+    const { fields, parts } = cases[template.id];
+    Object.assign(suspicion, { templateId: template.id, fields });
+    const result = inspectSuspicion(suspicion);
+    assert(result.checks.every(check => check.status === 'described'), template.id);
+    assert.equal([...noticeSentences.segment(result.spoken)].length, 2, result.spoken);
+    for (const part of [template.title.toLowerCase(), '30 november 2026', '18:30', 'grusplanen vid Norra vägen', 'Gävle', ...parts]) {
+      assert(result.spoken.includes(part), `${template.id}: ${part}`);
+    }
+    assert.doesNotMatch(result.spoken, /sållningsprov|Du har rätt/);
+  }
+});
+
+test('Flera meningar från fritext blir en del av delgivningen utan att originaluppgiften går förlorad', () => {
+  const suspicion = adultExercise().suspicions[0];
+  suspicion.town = 'Gävle!';
+  suspicion.location = 'Parken. Vid fontänen?';
+  suspicion.fields.action = 'slagit Sam?!\nMed öppen hand.';
+  suspicion.fields.effect = 'smärta i kinden. Den kvarstod.';
+  suspicion.fields.intent = 'slog avsiktligt... Ville orsaka smärta!';
+  const result = inspectSuspicion(suspicion);
+  assert.equal([...noticeSentences.segment(result.spoken)].length, 2, result.spoken);
+  assert.match(result.spoken, /Parken – Vid fontänen.*slagit Sam – Med öppen hand/);
+  assert.match(result.spoken, /smärta i kinden – Den kvarstod.*Ville orsaka smärta/);
+  assert(result.checks.some(check => check.values.some(({ value }) => value === 'smärta i kinden. Den kvarstod.')));
+
+  suspicion.templateId = 'manual';
+  suspicion.manualTitle = 'Manuell rubricering!?';
+  suspicion.manualAct = 'Bar lådan. Gick förbi entrén!';
+  const manual = inspectSuspicion(suspicion);
+  assert.equal([...noticeSentences.segment(manual.spoken)].length, 2, manual.spoken);
+  assert.match(manual.spoken, /Bar lådan – Gick förbi entrén/);
+  assert(manual.checks.some(check => check.status === 'legal-review'));
+});
+
 test('Katalogens koder bevaras och innehållsrelationer är giltiga', () => {
   assert(codes.length > 700);
   assert.equal(new Set(codes.map(entry => entry.code)).size, codes.length);

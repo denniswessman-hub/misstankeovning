@@ -3,7 +3,8 @@ import { codeEdition, codes, codingQuestions, searchCodes } from './codes.ts';
 import { generateExercise, getCoverage, inspectSuspicion } from './generate.ts';
 import type { CheckStatus } from './generate.ts';
 import { contentVersion, lawCheckedOn, laws, modes, newExercise, newSuspicion } from './model.ts';
-import type { Suspicion } from './model.ts';
+import type { Exercise, Suspicion } from './model.ts';
+import { reloadApp } from './refresh.ts';
 import { rightsCheckedOn, rightsModuleVersion } from './rights.ts';
 import { templates } from './templates.ts';
 import type { TemplateField } from './templates.ts';
@@ -13,24 +14,32 @@ const toast = document.querySelector<HTMLElement>('#toast')!;
 const narrow = matchMedia('(max-width: 760px)');
 const themeQuery = matchMedia('(prefers-color-scheme: dark)');
 
-type Screen = 'form' | 'review' | 'result' | 'coverage';
-type Tab = 'manus' | 'checks' | 'sources';
+type Screen = 'form' | 'result' | 'coverage';
+type Tab = 'notice' | 'checks' | 'rights' | 'sources';
 let screen: Screen = 'form';
 let returnScreen: Screen = 'form';
-let tab: Tab = 'manus';
+let tab: Tab = 'notice';
 let exercise = newExercise();
 const custodyFields = ['custodyTime', 'interviewTime', 'custodyOffence', 'custodyGrounds', 'custodyCircumstances'] as const;
 const custodyByMode = new Map<string, Partial<typeof exercise.rights>>();
 let result = generateExercise(exercise);
-let manualManus: string | null = null;
-let editing = false;
+const openDisclosures = new Set<string>();
+let updating = false;
 let catalogQuery = '';
 let catalogLaw = '';
 let catalogFilter = 'all';
 let catalogLimit = 40;
 let toastTimer: ReturnType<typeof setTimeout>;
 let offlineReady = false;
-let theme = themeQuery.matches ? 'dark' : 'light';
+type Theme = 'light' | 'dark';
+const themeKey = 'misstankeovning-theme';
+const reloadKey = 'misstankeovning-reload';
+let chosenTheme: Theme | undefined;
+try {
+  const stored = localStorage.getItem(themeKey);
+  if (stored === 'light' || stored === 'dark') chosenTheme = stored;
+} catch { /* Tema kan fortfarande ändras under besöket. */ }
+const currentTheme = () => chosenTheme ?? (themeQuery.matches ? 'dark' : 'light');
 
 const activeTemplate = (id: string) => templates.find(template => template.id === id);
 const codeOf = (id: string) => codes.find(code => code.code === id);
@@ -46,13 +55,47 @@ const statusLabels: Record<CheckStatus, string> = {
 const dayInSweden = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm' }).format(new Date());
 exercise.interviewDate = rightsCheckedOn;
 
+type ReloadDraft = {
+  exercise: Exercise;
+  screen: Screen;
+  returnScreen: Screen;
+  tab: Tab;
+  custody: [string, Partial<Exercise['rights']>][];
+  openDisclosures: string[];
+  catalog: { query: string; law: string; filter: string; limit: number };
+};
+
+function saveForReload() {
+  rememberDisclosures();
+  const draft: ReloadDraft = {
+    exercise, screen, returnScreen, tab, custody: [...custodyByMode], openDisclosures: [...openDisclosures],
+    catalog: { query: catalogQuery, law: catalogLaw, filter: catalogFilter, limit: catalogLimit },
+  };
+  sessionStorage.setItem(reloadKey, JSON.stringify(draft));
+}
+
+function restoreAfterReload() {
+  try {
+    const stored = sessionStorage.getItem(reloadKey);
+    if (!stored) return false;
+    sessionStorage.removeItem(reloadKey);
+    const draft: ReloadDraft = JSON.parse(stored);
+    if (!draft.exercise?.suspicions.length) return false;
+    ({ exercise, screen, returnScreen, tab } = draft);
+    ({ query: catalogQuery, law: catalogLaw, filter: catalogFilter, limit: catalogLimit } = draft.catalog);
+    for (const [mode, fields] of draft.custody) custodyByMode.set(mode, fields);
+    for (const key of draft.openDisclosures) openDisclosures.add(key);
+    result = generateExercise(exercise);
+    return true;
+  } catch { return false; }
+}
+
 const icons: Record<string, string> = {
   logo: '<path d="M5 5.5h8l6 5.5v7.5h-7L5 22v-3.5H3V7.5a2 2 0 0 1 2-2Z"/><path d="M7 10h5m-5 4h8"/>',
   moon: '<path d="M20 15a8.6 8.6 0 0 1-11-11 8.6 8.6 0 1 0 11 11Z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2 6.3M20 5v6h-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
-  form: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',
-  search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8v.1"/>',
   book: '<path d="M3 5.5c4-1.5 7-.5 9 2 2-2.5 5-3.5 9-2v13c-4-1.5-7-.5-9 2-2-2.5-5-3.5-9-2Zm9 2v13"/>',
@@ -97,44 +140,46 @@ function panel(id: string, label: string, html: string, extra = '') {
   return `<section class="panel" aria-labelledby="${id}"><header class="panel-header"><h2 id="${id}" tabindex="-1">${label}</h2>${extra}</header>${html}</section>`;
 }
 
+function advanced(key: string, title: string, html: string) {
+  return `<details class="advanced-options" data-disclosure="${key}" ${openDisclosures.has(key) ? 'open' : ''}>
+    <summary>${title}</summary><div class="advanced-inner">${html}</div></details>`;
+}
+
+function rememberDisclosures() {
+  for (const details of app.querySelectorAll<HTMLDetailsElement>('details[data-disclosure]')) {
+    const key = details.dataset.disclosure!;
+    if (details.open) openDisclosures.add(key);
+    else openDisclosures.delete(key);
+  }
+}
+
 function header() {
-  const themeLabel = theme === 'dark' ? 'Byt till ljust tema' : 'Byt till mörkt tema';
   return `<header class="masthead">
     <div class="mast-inner">
       <button class="brand" type="button" data-action="home">
-        <span class="brand-mark">${icon('logo')}</span><span>Misstankeövning<small>Övningsapp för polisstudenter</small></span>
+        <span class="brand-mark">${icon('logo')}</span><span>Misstankeövning</span>
       </button>
-      <div class="mast-actions">
+      <div class="mast-actions header-actions">
         <button class="mast-link" type="button" data-action="coverage" ${screen === 'coverage' ? 'aria-current="page"' : ''}>${icon('book')} <span>Täckning</span></button>
-        <button class="theme-button" type="button" data-action="theme" aria-label="${themeLabel}" title="${themeLabel}">${icon(theme === 'dark' ? 'sun' : 'moon')}</button>
+        <button class="mast-link refresh-button" type="button" data-action="refresh-page" ${updating ? 'disabled aria-busy="true"' : ''}>${icon('refresh')} <span>${updating ? 'Uppdaterar…' : 'Uppdatera'}</span></button>
+        <button class="theme-button" type="button" data-action="theme"></button>
       </div>
     </div>
   </header>`;
 }
 
-function steps() {
-  const labels = [['form', 'Övningsuppgifter'], ['review', 'Granska'], ['result', 'Manus']] as const;
-  const current = labels.findIndex(([id]) => id === screen);
-  return `<ol class="steps" aria-label="Övningsflöde">${labels.map(([id, label], index) =>
-    `<li ${id === screen ? 'aria-current="step"' : ''} class="${index < current ? 'passed' : ''}"><span class="step-index">${index + 1}</span>${index < current ? `<button type="button" data-action="${id === 'form' ? 'edit' : 'review'}">${label}</button>` : `<span>${label}</span>`}</li>`
-  ).join('')}</ol>`;
-}
-
-function sidePanel() {
-
-  return `<aside class="sidebar">
-    <div class="side-focus">
-      <span class="side-symbol">${icon('form')}</span>
-      <h2>Från uppgift<br>till talmanus</h2>
-      <p>Välj brott och fyll i vad övningsfallet påstår. Granska sedan misstanken och rättigheterna innan du läser högt.</p>
-      <div class="side-meta">
-        <div><span>Rättsläge kontrollerat</span><strong>${lawCheckedOn}</strong></div>
-        <div><span>Brås kodutgåva</span><strong>${esc(codeEdition.version)}</strong></div>
-        <div><span>Innehållsversion</span><strong>${contentVersion}</strong></div>
-      </div>
-    </div>
-    <div class="privacy"><span class="privacy-dot"></span><span><strong>Lokal övning</strong><small>Uppgifterna sparas inte när sidan laddas om.</small></span></div>
-  </aside>`;
+function applyTheme() {
+  const theme = currentTheme();
+  const label = theme === 'dark' ? 'Byt till ljust tema' : 'Byt till mörkt tema';
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue('--bar-start').trim();
+  const control = app.querySelector<HTMLButtonElement>('.theme-button');
+  if (control) {
+    control.innerHTML = icon(theme === 'dark' ? 'sun' : 'moon');
+    control.setAttribute('aria-label', label);
+    control.title = label;
+  }
 }
 
 function renderPersonal() {
@@ -145,9 +190,9 @@ function renderPersonal() {
     <input type="radio" name="interview-mode" data-group="rights" data-name="mode" value="${mode.value}" ${rights.mode === mode.value ? 'checked' : ''}>
     <span><strong>${mode.label}</strong><small>${mode.help}</small></span>
   </label>`).join('');
-  const ageNote = rights.age === 'adult' ? '' : `<p class="notice">${rights.age === 'unspecified' ? 'Ange åldersgrupp för att få ett rättighetsmanus.' : 'Den här åldersgruppen kräver ett separat ungdomsflöde. Källstödet finns kvar i granskningen.'}</p>`;
+  const ageNote = rights.age === 'adult' || rights.age === 'unspecified' ? '' : '<p class="notice">Den här åldersgruppen kräver ett separat ungdomsflöde. Se källstödet i resultatet.</p>';
   const inCustody = rights.mode !== 'ordinary';
-  return panel('person', 'Person och förhör', `
+  return advanced('person', 'Person och förhör för rättighetsmanus', `
     <div class="grid">
       ${field('Påhittat namn', 'name', exercise.name, { placeholder: 'Exempel: Kim Exempel' })}
       ${field('Åldersgrupp', 'age', rights.age, { group: 'rights', choices: ageChoices })}
@@ -172,17 +217,13 @@ function renderPersonal() {
   `);
 }
 
-function quickPick() {
-  return `<div class="quick-picks">${templates.map(template => button(esc(shortTemplateTitle(template)), 'choose-template', 'chip', `data-template="${template.id}"`)).join('')}</div>`;
-}
-
 function shortTemplateTitle(template: (typeof templates)[number]) {
   const siblings = templates.filter(item => item.title === template.title);
   return siblings.length > 1 ? `${template.title} · ${template.actForm}` : template.title;
 }
 
 function renderSuggestions(query: string) {
-  if (!query.trim()) return `<p class="sub-label">Tillgängliga övningsmallar</p>${quickPick()}`;
+  if (!query.trim()) return '';
   const terms = query.toLocaleLowerCase('sv-SE').trim().split(/\s+/);
   const matchedTemplates = templates.filter(template => {
     const haystack = [template.title, template.citation, template.actForm, ...template.keywords].join(' ').toLocaleLowerCase('sv-SE');
@@ -205,16 +246,18 @@ function renderSuggestions(query: string) {
 function renderTime(suspicion: Suspicion) {
   const time = suspicion.time;
   return `<h3>Tid och plats</h3><div class="grid">
-    ${field('Gärningstidens precision', 'kind', time.kind, { group: 'time', choices: options(['exact', 'Datum eller datum och klockslag'], ['about', 'Cirka'], ['interval', 'Tidsintervall'], ['unknown', 'Okänd tidpunkt']) })}
-    ${time.kind === 'unknown' ? '<p class="notice compact">Gärningstiden anges som okänd i utkastet. Den tillämpliga lydelsen behöver kontrolleras separat.</p>' : ''}
     ${time.kind !== 'unknown' ? field(time.kind === 'interval' ? 'Startdatum' : 'Gärningsdatum', 'startDate', time.startDate, { group: 'time', type: 'date' }) : ''}
     ${time.kind !== 'unknown' ? field(time.kind === 'interval' ? 'Starttid (om känd)' : 'Klockslag (om känt)', 'startTime', time.startTime, { group: 'time', type: 'time' }) : ''}
-    ${time.kind === 'interval' ? field('Slutdatum (tomt om samma dag)', 'endDate', time.endDate, { group: 'time', type: 'date' }) : ''}
-    ${time.kind === 'interval' ? field('Sluttid (om känd)', 'endTime', time.endTime, { group: 'time', type: 'time' }) : ''}
-    ${time.kind === 'interval' ? `<div class="checkboxes">${[['approxStart', 'Cirka vid start'], ['approxEnd', 'Cirka vid slut']].map(([key, label]) => `<label><input type="checkbox" data-group="time" data-name="${key}" ${time[key as 'approxStart' | 'approxEnd'] ? 'checked' : ''}>${label}</label>`).join('')}</div>` : ''}
     ${field('Ort', 'town', suspicion.town, { group: 'suspicion', placeholder: 'Exempel: Gävle' })}
     ${field('Plats', 'location', suspicion.location, { group: 'suspicion', placeholder: 'Exempel: gångvägen vid Stationsparken' })}
-  </div>`;
+  </div>${advanced(`time-${suspicion.id}`, `Ungefärlig tid, intervall eller okänd tid${time.kind === 'exact' ? '' : ` · ${({ about: 'Cirka', interval: 'Intervall', unknown: 'Okänd' })[time.kind]}`}`, `
+    <div class="grid">
+      ${field('Gärningstidens precision', 'kind', time.kind, { group: 'time', choices: options(['exact', 'Datum eller datum och klockslag'], ['about', 'Cirka'], ['interval', 'Tidsintervall'], ['unknown', 'Okänd tidpunkt']) })}
+      ${time.kind === 'unknown' ? '<p class="notice compact">Den tillämpliga lydelsen behöver kontrolleras separat.</p>' : ''}
+      ${time.kind === 'interval' ? field('Slutdatum (tomt om samma dag)', 'endDate', time.endDate, { group: 'time', type: 'date' }) : ''}
+      ${time.kind === 'interval' ? field('Sluttid (om känd)', 'endTime', time.endTime, { group: 'time', type: 'time' }) : ''}
+      ${time.kind === 'interval' ? `<div class="checkboxes">${[['approxStart', 'Cirka vid start'], ['approxEnd', 'Cirka vid slut']].map(([key, label]) => `<label><input type="checkbox" data-group="time" data-name="${key}" ${time[key as 'approxStart' | 'approxEnd'] ? 'checked' : ''}>${label}</label>`).join('')}</div>` : ''}
+    </div>`)} `;
 }
 
 function renderCoding(suspicion: Suspicion) {
@@ -223,8 +266,8 @@ function renderCoding(suspicion: Suspicion) {
   const code = inspectSuspicion(suspicion).code;
   const selected = code.status === 'selected' ? code.selected : undefined;
   const questions = template ? codingQuestions(template.id, suspicion.coding) : [];
-  return `<details class="coding" ${entry || questions.length ? 'open' : ''}>
-    <summary>Kodningsuppgifter <span>${selected ? esc(selected.code) : 'Kod ej fastställd'}</span></summary>
+  return `<details class="coding" data-disclosure="coding-${suspicion.id}" ${openDisclosures.has(`coding-${suspicion.id}`) ? 'open' : ''}>
+    <summary>Brås brottskod <span>${selected ? esc(selected.code) : 'Kod ej fastställd'}</span></summary>
     <div class="coding-inner">
       <p>Kodvalet följer Brås klassificering. Gärningsbeskrivningen bedöms separat.</p>
       ${entry ? `<dl class="facts"><dt>Sökpost</dt><dd>${esc(entry.code)} · ${esc(entry.officialTitle)}</dd>
@@ -247,32 +290,34 @@ function renderSuspicion(suspicion: Suspicion, index: number) {
   const hasSelection = template || entry || suspicion.templateId === 'manual';
   const choices = entry?.variants.map(activeTemplate).filter(item => item !== undefined) ?? [];
   const remove = exercise.suspicions.length > 1 ? button('Ta bort', 'remove-suspicion', 'quiet') : '';
-  return `<div data-suspicion="${suspicion.id}">${panel('sus-' + suspicion.id, `Misstanke ${index + 1}`, `
+  return `<div data-suspicion="${suspicion.id}">${panel('sus-' + suspicion.id, exercise.suspicions.length === 1 ? 'Brottsmisstanke' : `Brottsmisstanke ${index + 1}`, `
     ${!hasSelection ? `
-      ${field('Sök kod, brott eller lagrum', 'query', '', { group: 'search', placeholder: 'Exempel: misshandel, 3 kap. 5 §, 0303' })}
-      <div class="suggestions" aria-live="polite">${renderSuggestions('')}</div>
-      ${button('Annat brott · manuellt utkast', 'choose-manual', 'quiet manual-pick')}
+      ${field('Välj brott', 'templateId', '', { group: 'picker', choices: options(['', 'Välj brott'],
+        ...templates.map((item): [string, string] => [item.id, shortTemplateTitle(item)]), ['manual', 'Annat brott · manuellt utkast']) })}
+      ${advanced(`search-${suspicion.id}`, 'Sök på brottskod eller lagrum', `
+        ${field('Kod, brott eller lagrum', 'query', '', { group: 'search', placeholder: 'Exempel: misshandel, 3 kap. 5 §, 0303' })}
+        <div class="suggestions" aria-live="polite"></div>`)}
     ` : `
-      <div class="selection"><span>${template ? 'Vald övningsmall' : 'Manuellt utkast'}</span>
-        ${button('Byt brott', 'change-suspicion', 'quiet')}
+      <div class="selection">
         <strong>${esc(template ? shortTemplateTitle(template) : entry?.officialTitle ?? 'Gärningsbeskrivning för kontroll')}</strong>
+        ${button('Byt brott', 'change-suspicion', 'quiet')}
         <small>${esc(template?.citation ?? entry?.references.join(' · ') ?? '')}</small>
       </div>
       ${!template && choices.length ? `<p class="sub-label">Välj juridisk variant utifrån övningsfallet</p><div class="quick-picks">
         ${choices.map(choice => button(esc(shortTemplateTitle(choice)), 'choose-template', 'chip', `data-template="${choice.id}"`)).join('')}
       </div>` : ''}
-      ${template ? `<dl class="variant">
-        <div><dt>Grad</dt><dd>${esc(template.grade)}</dd></div><div><dt>Brottsform</dt><dd>${esc(template.stage)}</dd></div>
-        <div><dt>Gärningsform</dt><dd>${esc(template.actForm)}</dd></div><div><dt>Medverkan</dt><dd>${esc(template.participation)}</dd></div>
-      </dl>` : ''}
       ${renderTime(suspicion)}
       ${exercise.suspicions.length > 1 ? `<div class="reuse">${field('Hämta tid och plats från annan misstanke', 'reuse', '', {
         group: 'reuse', choices: options(['', 'Välj misstanke'], ...exercise.suspicions.flatMap((item, position): [string, string][] => item.id === suspicion.id ? [] : [[item.id, `Misstanke ${position + 1}`]])),
       })}</div>` : ''}
       <h3>Påstådd gärning</h3>
-      ${template ? `<p class="muted field-intro">${esc(template.scope)}</p><div class="grid template-fields">
+      ${template ? `<div class="grid template-fields">
         ${template.fields.map(item => featureField(item, suspicion.fields[item.id])).join('')}
-      </div>` : `
+      </div>${advanced(`variant-${suspicion.id}`, 'Vad brottsmallen täcker', `
+        <p>${esc(template.scope)}</p><dl class="variant">
+          <div><dt>Grad</dt><dd>${esc(template.grade)}</dd></div><div><dt>Brottsform</dt><dd>${esc(template.stage)}</dd></div>
+          <div><dt>Gärningsform</dt><dd>${esc(template.actForm)}</dd></div><div><dt>Medverkan</dt><dd>${esc(template.participation)}</dd></div>
+        </dl>`)}` : `
         <p class="notice">Rubricering, lagrum och rekvisit för den här varianten behöver kontrolleras innan ett komplett manus kan skapas.</p>
         <div class="grid">${field('Preliminär rubricering', 'manualTitle', suspicion.manualTitle, { group: 'suspicion' })}
         ${field('Påstådd gärning i egna ord', 'manualAct', suspicion.manualAct, { group: 'suspicion', type: 'textarea', help: 'Beskriv vad personen påstås ha gjort, mot vem eller vad och på vilket sätt.' })}</div>
@@ -283,21 +328,21 @@ function renderSuspicion(suspicion: Suspicion, index: number) {
 }
 
 function renderForm() {
-  return `${renderPersonal()}
-    ${exercise.suspicions.map(renderSuspicion).join('')}
+  return `${exercise.suspicions.map(renderSuspicion).join('')}
+    ${renderPersonal()}
     <div class="flow-actions">
       ${button(icon('plus') + ' Lägg till misstanke', 'add-suspicion', 'secondary')}
-      ${button('Granska övningsfallet', 'review', 'primary')}
+      ${button('Skapa delgivning', 'generate', 'primary', exercise.suspicions.some(item => item.templateId) ? '' : 'disabled')}
     </div>`;
 }
 
-function renderIssues() {
-  const issues = [...new Set(result.issues)];
+function renderIssues(messages: string[] = result.issues) {
+  const issues = [...new Set(messages)];
   return issues.length ? `<div class="notice"><strong>Komplettera övningsfallet</strong><ul class="issues">${issues.map(issue => `<li>${esc(issue)}</li>`).join('')}</ul></div>` : '';
 }
 
 function renderChecks() {
-  return `${renderIssues()}${result.suspicions.map((item, index) => {
+  return `${renderIssues(result.suspicionIssues)}${result.suspicions.map((item, index) => {
     const hint = codeOf(exercise.suspicions[index].codeHint);
     const code = item.code.status === 'selected' ? item.code.selected : undefined;
     return `<article class="check-card"><header><span>Misstanke ${index + 1}</span><h3>${esc(item.title)}</h3>
@@ -312,21 +357,6 @@ function renderChecks() {
       ${row.values.some(value => value.value) ? `<dl class="facts">${row.values.filter(value => value.value).map(value => `<dt>${esc(value.label)}</dt><dd>${esc(value.value)}</dd>`).join('')}</dl>` : ''}
     </li>`).join('')}</ul></article>`;
   }).join('')}`;
-}
-
-function renderReview() {
-  return panel('review', 'Granska underlaget', `
-    <div class="review-heading"><div><strong>${esc(exercise.name || 'Påhittat namn saknas')}</strong><p>${modes.find(item => item.value === exercise.rights.mode)?.label ?? ''}</p></div>
-      <span class="tag">${esc(result.status)}</span>
-    </div>
-    <p class="muted">Kontrollera tid, plats och påståenden för varje misstanke innan du genererar.</p>
-    ${renderChecks()}
-    <details class="coding"><summary>Rätts- och källstöd</summary><div class="coding-inner">${renderSources()}</div></details>
-    <div class="flow-actions">
-      ${button('Ändra uppgifter', 'edit', 'secondary')}
-      ${button('Generera', 'generate', 'primary')}
-    </div>
-  `);
 }
 
 function renderSources() {
@@ -352,41 +382,57 @@ function renderSources() {
   }).join('')}`;
 }
 
-function manuscript() {
+function renderNotices() {
+  return `${renderIssues(result.suspicionIssues)}
+    ${result.suspicions.map((item, index) => {
+    const pending = item.checks.filter(row => row.status !== 'described');
+    const draft = pending.length > 0 || result.suspicionIssues.length > 0;
+    const title = result.suspicions.length > 1 ? `${index + 1}. ${item.title}` : item.title;
+    return `<article class="notice-card" aria-labelledby="notice-${index}">
+      <header class="notice-card-header"><div><h3 id="notice-${index}">${esc(title)}</h3>${item.citation ? `<p>${esc(item.citation)}</p>` : ''}</div>
+        ${draft ? '<span class="tag">Utkast</span>' : ''}</header>
+      <p class="notice-text">${esc(item.spoken)}</p>
+      ${pending.length ? `<p class="muted notice-pending">Att kontrollera: ${esc(pending.map(row => row.label.toLocaleLowerCase('sv-SE')).join(', '))}.</p>` : ''}
+      <div class="result-actions notice-actions">
+        ${draft ? button('Visa rekvisit och kontroller', 'tab', 'secondary', 'data-tab="checks"') :
+        button(icon('copy') + ' Kopiera delgivning', 'copy-suspicion', 'primary', `data-index="${index}" aria-label="Kopiera delgivning${result.suspicions.length > 1 ? ` för misstanke ${index + 1}` : ''}"`)}
+      </div>
+    </article>`;
+  }).join('')}`;
+}
+
+function renderRights() {
   const guides = result.rights.facilitator;
-  if (result.blocked) return `${renderIssues()}<p>Fortsätt under Rekvisit och kompletteringar eller Lagrum och källor.</p>
-    <details class="coding"><summary>Misstanken som arbetsutkast</summary><div class="coding-inner manual-text">${esc(result.suspicionText)}</div></details>`;
+  if (result.blocked) return `${renderIssues()}${button('Ändra förhörsuppgifter', 'edit-rights', 'secondary')}`;
   return `
-    ${result.incomplete ? '<p class="notice">Utkast för komplettering. Hakparenteser och anmärkningar markerar uppgifter som behöver kontrolleras.</p>' : ''}
-    ${result.codeUnclear ? '<p class="notice compact">Minst en brottskod är ännu ej fastställd. Se kodstatus per misstanke under Rekvisit och kompletteringar.</p>' : ''}
-    ${editing ? `<label class="field"><span>Redigera talmanuset</span><textarea class="manus-edit" data-group="manus" data-name="text" rows="14">${esc(manualManus ?? result.fullText)}</textarea></label>`
-      : manualManus !== null ? `<div class="spoken manual-text">${esc(manualManus)}</div>` : `
-      <div class="spoken"><span class="speech-label">Läs högt</span>
+    ${renderIssues()}
+    <div class="spoken">
       ${result.sections.filter(section => section.lines.length).map(section => `<h3>${esc(section.title)}</h3>
-      ${section.lines.map(line => `<p>${esc(line)}</p>`).join('')}`).join('')}</div>`}
-    ${result.rights.writtenInformation.length ? `<details class="coding"><summary>Skriftlig rättighetsinformation för övningsfallet</summary><div class="coding-inner">
+      ${section.lines.map(line => `<p>${esc(line)}</p>`).join('')}`).join('')}
+    </div>
+    <div class="result-actions notice-actions">
+      ${button(icon('copy') + ' Kopiera hela rättighetsmanuset', 'copy-all', 'secondary')}
+      ${button('Ändra förhörsuppgifter', 'edit-rights', 'quiet')}
+    </div>
+    ${result.rights.writtenInformation.length ? advanced('written', 'Skriftlig rättighetsinformation', `
       ${result.rights.writtenInformation.map(line => `<p>${esc(line)}</p>`).join('')}
-      <div>${button('Kopiera skriftlig information', 'copy-written', 'secondary')}</div>
-    </div></details>` : ''}
-    ${guides.length ? `<div class="facilitator"><h3>Till övningsledaren</h3><ul>${guides.map(line => `<li>${esc(line)}</li>`).join('')}</ul></div>` : ''}
+      <div>${button('Kopiera skriftlig information', 'copy-written', 'secondary')}</div>`) : ''}
+    ${guides.length ? advanced('guides', 'Till övningsledaren', `<ul>${guides.map(line => `<li>${esc(line)}</li>`).join('')}</ul>`) : ''}
   `;
 }
 
 function renderResult() {
-  const labels: [Tab, string][] = [['manus', 'Manus'], ['checks', 'Rekvisit och kompletteringar'], ['sources', 'Lagrum och källor']];
+  const views: [Tab, string, () => string][] = [
+    ['notice', 'Delgivning', renderNotices], ['checks', 'Rekvisit och kontroller', renderChecks],
+    ['rights', 'Rättighetsmanus', renderRights], ['sources', 'Lagrum och källor', renderSources],
+  ];
   return panel('result', 'Ditt övningsresultat', `
-    <div class="tabs" aria-label="Resultatvyer">${labels.map(([id, label]) => button(label, 'tab', tab === id ? 'selected-tab' : '', `data-tab="${id}" aria-pressed="${tab === id}"`)).join('')}</div>
-    ${manualManus !== null ? '<p class="notice manual-flag">Manuellt ändrat. Generatorns kontroll gäller den ursprungliga texten.</p>' : ''}
-    <div class="result-body">${tab === 'checks' ? renderChecks() : tab === 'sources' ? renderSources() : manuscript()}</div>
+    <nav class="tabs" aria-label="Resultatvyer">${views.map(([id, label]) => button(label, 'tab', tab === id ? 'selected-tab' : '', `data-tab="${id}" aria-pressed="${tab === id}"`)).join('')}</nav>
+    <div class="result-body">${(views.find(([id]) => id === tab)?.[2] ?? renderNotices)()}</div>
     <div class="flow-actions result-actions">
-      ${!result.blocked ? button(icon('copy') + ' Kopiera manus', 'copy-all', 'primary') : ''}
-      ${!result.blocked ? button('Kopiera endast misstanken', 'copy-suspicion', 'secondary') : ''}
-      ${!result.blocked ? button(editing ? 'Visa redigerat manus' : 'Redigera manus', 'edit-manus', 'secondary') : ''}
-      ${manualManus !== null ? button('Återgenerera från formuläret', 'generate', 'secondary') : ''}
       ${button('Ändra uppgifter', 'edit', 'secondary')}${button('Nytt övningsfall', 'new', 'secondary')}
     </div>
-    ${!result.blocked ? '<p class="muted copy-help">Kopiera endast misstanken hämtar misstanketexten från formuläret.</p>' : ''}
-  `, `<span class="tag">${esc(result.status)}</span>`);
+  `);
 }
 
 function renderCatalogRows() {
@@ -424,25 +470,25 @@ function renderCoverage() {
 }
 
 function refresh(moveFocus = false) {
-  document.documentElement.dataset.theme = theme;
+  rememberDisclosures();
   const headings: Record<Screen, [string, string]> = {
-    form: ['Bygg ett övningsfall', 'Fyll i vem förhöret gäller och vad varje misstanke bygger på.'],
-    review: ['Granska övningsfallet', 'Gå igenom vad som är beskrivet och vad som behöver kompletteras.'],
-    result: ['Öva på underrättelsen', 'Läs talmanuset och använd källstödet när du granskar övningen.'],
+    form: ['Bygg ett övningsfall', 'Välj ett brott och fyll i gärningen. Du får en delgivning på högst två meningar per misstanke.'],
+    result: ['Din delgivning', 'Läs upp texten för övningspersonen eller kontrollera vad som behöver kompletteras.'],
     coverage: ['Brott och övningsmallar', 'Se vilka brottskoder som är sökbara och vilka varianter som har manusstöd.'],
   };
   const [title, intro] = headings[screen];
   const stale = dayInSweden() > lawCheckedOn;
   app.innerHTML = `${header()}<main id="main" class="shell">
-    <div class="hero"><span class="exercise-badge">${icon('info')} Övningsfall – använd påhittade uppgifter</span>
+    <div class="hero case-intro">
       <h1 tabindex="-1">${title}</h1><p>${intro}</p>
+      ${screen === 'form' ? `<p class="exercise-badge">${icon('info')} Använd påhittade uppgifter</p>` : ''}
       <p class="hero-date">Rättsläge ${lawCheckedOn}${stale ? ' · Fryst övningsversion. En nyare lydelse kan gälla.' : ''}</p>
     </div>
-    ${screen !== 'coverage' ? steps() : ''}
-    <div class="layout"><div class="main-flow">${screen === 'form' ? renderForm() : screen === 'review' ? renderReview() : screen === 'result' ? renderResult() : renderCoverage()}</div>${sidePanel()}</div>
+    <div class="layout single-flow"><div class="main-flow">${screen === 'form' ? renderForm() : screen === 'result' ? renderResult() : renderCoverage()}</div></div>
     <details class="install-help"><summary>Lägg till på hemskärmen</summary><p>Öppna den publicerade appen i Safari på iPhone eller i en webbläsare med appstöd på Android. Välj Lägg till på hemskärmen i delningsmenyn på iPhone eller Installera app i webbläsarens meny på Android.</p></details>
     <footer><span>Misstankeövning v${contentVersion} · Rättsläge ${lawCheckedOn}</span><span id="offline-state">${offlineReady ? 'Appfiler hämtade för offlinebruk' : !navigator.onLine ? 'Ingen nätanslutning' : 'Övningsfallet stannar på enheten'}</span></footer>
   </main>`;
+  applyTheme();
   if (moveFocus) {
     document.querySelector('h1')?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
@@ -511,9 +557,29 @@ function setSelection(suspicion: Suspicion, templateId: string, codeHint: string
   suspicion.manualAct = '';
   refresh();
   const scope = document.querySelector(`[data-suspicion="${suspicion.id}"]`);
-  const target = scope?.querySelector<HTMLElement>(templateId ? '.panel-header h2' : '[data-group="search"]');
+  const target = scope?.querySelector<HTMLElement>(templateId ? '.panel-header h2' : '[data-group="picker"]');
   target?.focus({ preventScroll: true });
   target?.scrollIntoView({ block: 'center', behavior: narrow.matches ? 'instant' : 'smooth' });
+}
+
+async function updatePage(control: HTMLButtonElement) {
+  if (updating) return;
+  updating = true;
+  control.disabled = true;
+  control.setAttribute('aria-busy', 'true');
+  control.querySelector('span')!.textContent = 'Uppdaterar…';
+  try {
+    await reloadApp(saveForReload);
+  } catch {
+    updating = false;
+    const active = app.querySelector<HTMLButtonElement>('.refresh-button');
+    if (active) {
+      active.disabled = false;
+      active.removeAttribute('aria-busy');
+      active.querySelector('span')!.textContent = 'Uppdatera';
+    }
+    announce('Uppdateringen kunde inte göras med uppgifterna kvar.');
+  }
 }
 
 app.addEventListener('click', event => {
@@ -522,61 +588,60 @@ app.addEventListener('click', event => {
   const suspicion = getSuspicion(node);
   switch (node.dataset.action) {
     case 'theme':
-      theme = theme === 'dark' ? 'light' : 'dark';
-      refresh();
-      app.querySelector<HTMLElement>('.theme-button')?.focus();
+      chosenTheme = currentTheme() === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem(themeKey, chosenTheme); } catch { /* Valet gäller under besöket. */ }
+      applyTheme();
+      break;
+    case 'refresh-page':
+      if (node instanceof HTMLButtonElement) void updatePage(node);
       break;
     case 'home':
     case 'edit':
       if (screen !== 'form') show('form');
       break;
+    case 'edit-rights': {
+      openDisclosures.add('person');
+      show('form');
+      const summary = app.querySelector<HTMLElement>('[data-disclosure="person"] summary');
+      summary?.focus();
+      break;
+    }
     case 'coverage':
       if (screen !== 'coverage') { returnScreen = screen; show('coverage'); }
       break;
     case 'back-coverage':
       show(returnScreen);
       break;
-    case 'review':
-      result = generateExercise(exercise);
-      show('review');
-      break;
     case 'generate':
       result = generateExercise(exercise);
-      manualManus = null;
-      editing = false;
-      tab = 'manus';
+      tab = 'notice';
       show('result');
       break;
     case 'new':
       exercise = newExercise();
       exercise.interviewDate = rightsCheckedOn;
       custodyByMode.clear();
-      manualManus = null;
-      editing = false;
       show('form');
+      openDisclosures.clear();
+      for (const details of app.querySelectorAll<HTMLDetailsElement>('details[data-disclosure]')) details.open = false;
       announce('Nytt övningsfall');
       break;
     case 'tab':
       tab = node.dataset.tab as Tab;
       refresh();
-      app.querySelector<HTMLElement>(`[data-tab="${tab}"]`)?.focus({ preventScroll: true });
-      break;
-    case 'edit-manus':
-      editing = !editing;
-      tab = 'manus';
-      refresh();
-      app.querySelector<HTMLElement>(editing ? '.manus-edit' : '[data-action="edit-manus"]')?.focus();
+      app.querySelector<HTMLElement>(`.tabs [data-tab="${tab}"]`)?.focus();
       break;
     case 'copy-all':
-      void copyText(manualManus !== null ? 'Manuellt ändrat övningsmanus\n\n' + manualManus :
-        (result.incomplete || result.codeUnclear ? result.status + '\n\n' : '') + result.fullText);
+      void copyText((result.incomplete || result.codeUnclear ? result.status + '\n\n' : '') + result.fullText);
       break;
     case 'copy-written':
       void copyText(result.rights.writtenInformation.join('\n\n'));
       break;
-    case 'copy-suspicion':
-      void copyText(result.suspicionText);
+    case 'copy-suspicion': {
+      const item = result.suspicions[Number(node.dataset.index)];
+      if (item) void copyText(item.spoken);
       break;
+    }
     case 'more-codes':
       catalogLimit += 40;
       useCatalogFilters();
@@ -585,7 +650,7 @@ app.addEventListener('click', event => {
       const added = newSuspicion();
       exercise.suspicions.push(added);
       refresh();
-      app.querySelector<HTMLElement>(`[data-suspicion="${added.id}"] [data-group="search"]`)?.focus();
+      app.querySelector<HTMLElement>(`[data-suspicion="${added.id}"] [data-group="picker"]`)?.focus();
       break;
     }
     case 'remove-suspicion':
@@ -597,9 +662,6 @@ app.addEventListener('click', event => {
       break;
     case 'change-suspicion':
       if (suspicion) setSelection(suspicion, '', '');
-      break;
-    case 'choose-manual':
-      if (suspicion) setSelection(suspicion, 'manual', '');
       break;
     case 'choose-template':
       if (suspicion && node.dataset.template) setSelection(suspicion, node.dataset.template, suspicion.codeHint);
@@ -646,19 +708,6 @@ app.addEventListener('input', event => {
       if (suggestions) suggestions.innerHTML = renderSuggestions(value);
       break;
     }
-    case 'manus': {
-      const wasEditing = manualManus !== null;
-      manualManus = value;
-      if (!wasEditing) {
-        const banner = document.createElement('p');
-        banner.className = 'notice manual-flag';
-        banner.textContent = 'Manuellt ändrat. Generatorns kontroll gäller den ursprungliga texten.';
-        control.closest('.result-body')?.before(banner);
-        const actions = document.querySelector('.result-actions');
-        if (actions && !actions.querySelector('[data-action="generate"]')) actions.insertAdjacentHTML('beforeend', button('Återgenerera från formuläret', 'generate', 'secondary'));
-      }
-      break;
-    }
     case 'catalog':
       if (name === 'query') catalogQuery = value;
       if (name === 'law') catalogLaw = value;
@@ -672,7 +721,10 @@ app.addEventListener('input', event => {
 app.addEventListener('change', event => {
   const control = event.target as HTMLInputElement | HTMLSelectElement;
   const { group, name } = control.dataset;
-  if (group === 'reuse' && control.value) {
+  if (group === 'picker' && control.value) {
+    const suspicion = getSuspicion(control);
+    if (suspicion) setSelection(suspicion, control.value, '');
+  } else if (group === 'reuse' && control.value) {
     const source = exercise.suspicions.find(item => item.id === control.value);
     const target = getSuspicion(control);
     if (source && target) {
@@ -687,7 +739,10 @@ app.addEventListener('change', event => {
   }
 });
 
+themeQuery.addEventListener('change', () => { if (!chosenTheme) applyTheme(); });
+const restored = restoreAfterReload();
 refresh();
+if (restored) announce('Sidan uppdaterad. Övningsfallet finns kvar.');
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   const sw = new URL('./sw.js', document.baseURI);

@@ -1,6 +1,6 @@
 # Misstankeövning
 
-Svensk PWA för polisstudenter som övar på att underrätta om en konkret brottsmisstanke och lämna rättighetsinformation. Övningen använder fiktiva uppgifter. Formulären finns i arbetsminnet och töms vid omladdning. Appen använder varken konto, analystjänst eller extern textgenerering.
+Svensk PWA för polisstudenter som övar på att underrätta om en konkret brottsmisstanke och lämna rättighetsinformation. Övningen använder fiktiva uppgifter. Formuläret finns i arbetsminnet. Knappen **Uppdatera** bevarar övningen tillfälligt i samma flik och återställer den efter omladdningen. Appen använder varken konto, analystjänst eller extern textgenerering.
 
 ## Starta
 
@@ -14,9 +14,9 @@ pnpm dev
 
 Öppna adressen som terminalen visar. Kör `pnpm build` och `pnpm preview` för att prova produktionsversionen på `http://127.0.0.1:4173/`. Produktionsbygget har en service worker som förbereder appfilerna för offlinebruk. Enheten behöver öppna appen online första gången. På HTTPS kan webbläsare med appstöd lägga den på hemskärmen. Länkarna till externa källor behöver nätanslutning.
 
-1. Välj åldersgrupp och förhörsläge. Ange fiktivt namn, språk, tolkbehov och försvararuppgifter.
-2. Välj en brottsmall direkt eller sök på namn, lagrum eller Brå-kod. Fyll i gärningsuppgifter och kodningsuppgifter separat. Lägg till fler misstankar vid behov.
-3. Granska rekvisit, kompletteringar och kodstatus. Välj **Generera** för att få talmanuset, källstödet och övningsledarens anvisningar.
+1. Välj brott eller sök på namn, lagrum eller Brå-kod. Fyll i tid, plats och uppgifterna om gärningen. Lägg till fler misstankar vid behov.
+2. Välj **Skapa delgivning**. Varje misstanke får en egen text på högst två meningar. Kontrollera markerade utkast under **Rekvisit och kontroller**.
+3. Öppna **Person och förhör för rättighetsmanus** om du också vill öva på rättighetsinformationen. Ange fiktivt namn, åldersgrupp, förhörsläge, språk, tolkbehov och försvararuppgifter. I resultatet finns **Rättighetsmanus** och **Lagrum och källor**.
 
 ## Innehåll och rättsläge
 
@@ -48,7 +48,7 @@ Källkontrollerna är AI-assisterade. Oberoende juridisk granskning återstår. 
 - `src/codes.ts` och `src/data/` kopplar katalogposter till noll eller flera mallar. Kodfrågor lagras per misstanke.
 - `src/rights.ts` har rättighetsmoduler och källunderlag för vuxenflödet, med skriftligt övningsstöd i läge C.
 - `src/generate.ts` bygger manus deterministiskt och håller status för sakuppgifter, kodning och rättslig kontroll separat.
-- `src/main.ts` och `src/style.css` hanterar gränssnitt, läsvyer, kopiering och manuell redigering. `scripts/build-sw.mjs` skapar produktionscachen.
+- `src/main.ts` och `src/style.css` hanterar formulär, resultatvyer, kopiering och ljus/mörk visning. `src/refresh.ts` och `scripts/build-sw.mjs` hanterar uppdatering och offlinecache.
 
 Vid nästa innehållsuppdatering bör varje prioriterad paragraf och gärningsform få egen dokumenterad lagkontroll, sedan rekvisitkoppling, mall, kodregler och riktade tester. Utgå från [arbetslistan](docs/aterstaende-lagrum.md) och de filtrerbara kodposterna. Ett test som passerar visar att programlogiken ger förväntat resultat för testfallet.
 

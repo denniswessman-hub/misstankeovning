@@ -52,7 +52,7 @@ export interface OffenceTemplate {
   validFrom: string
   validThrough: string
   scope: string
-  describe: (fields: Record<string, string>) => string
+  describe: (fields: Record<string, string>) => [conduct: string, particulars: string]
   review?: (fields: Record<string, string>) => ReviewItem[]
 }
 
@@ -108,14 +108,26 @@ function intent(help: string): TemplateField {
 
 const intentElement = element('intent', 'Uppsåt', ['intent'], 'Uppgiften ska konkretisera vad personen påstås ha förstått, avsett eller insett en risk för och varit likgiltig inför.', 'subjective')
 
-function fragment(fields: Record<string, string>, id: string, placeholder: string): string {
-  return fields[id]?.trim().replace(/[.?!]+$/, '') || '[uppgift saknas om ' + placeholder + ']'
+export function noticeFragment(value = ''): string {
+  const text = value.trim().replace(/\s+/gu, ' ')
+  const end = text.replace(/[”"»’)]*$/u, '').length
+  // Keep decimal points and times while folding longer free text into one clause.
+  return text.replace(/\s*[.!?…。！？]+\s*/gu, (punctuation, index: number) => {
+    if (index + punctuation.length === end) return ''
+    if (punctuation === '.' && /\d/.test(text[index - 1] ?? '') && /\d/.test(text[index + 1] ?? '')) return '.'
+    return ' – '
+  }).trim()
 }
 
-function intentSentence(fields: Record<string, string>): string {
-  if (!fields.intent?.trim()) return '[uppgift saknas om påstått uppsåt]'
-  if (unknown(fields.intent)) return 'Uppgiften om uppsåt anges som ' + fields.intent.trim() + '.'
-  return 'I den delen är misstanken att du ' + fragment(fields, 'intent', 'uppsåt') + '.'
+function fragment(fields: Record<string, string>, id: string, placeholder: string): string {
+  return noticeFragment(fields[id]) || '[uppgift saknas om ' + placeholder + ']'
+}
+
+function intentClause(fields: Record<string, string>): string {
+  const intent = noticeFragment(fields.intent)
+  if (!intent) return '[uppgift saknas om påstått uppsåt]'
+  if (unknown(intent)) return `uppgiften om uppsåt anges som ${intent}`
+  return `misstanken är att du ${intent}`
 }
 
 function makeTemplate(template: Omit<OffenceTemplate, 'version' | 'validFrom' | 'validThrough' | 'stage' | 'participation'>): OffenceTemplate {
@@ -175,10 +187,9 @@ const misshandel = makeTemplate({
     source('Högsta domstolen, B 4888-17', 'https://www.domstol.se/globalassets/filer/domstol/hogstadomstolen/avgoranden/2018/b-4888-17.pdf', 'Punkterna 7–11', 'Avgjort 2018', 'Samtycke och social adekvans kan aktualiseras, exempelvis i idrott.'),
   ],
   describe: (fields) => [
-    'Du misstänks ha ' + fragment(fields, 'action', 'våldshandlingen') + '.',
-    'Handlingen ska ha riktats mot ' + fragment(fields, 'target', 'vem handlingen riktades mot') + ' och ska ha orsakat ' + fragment(fields, 'effect', 'kroppsskada eller smärta') + '.',
-    intentSentence(fields),
-  ].join(' '),
+    fragment(fields, 'action', 'våldshandlingen'),
+    `Handlingen ska ha riktats mot ${fragment(fields, 'target', 'vem handlingen riktades mot')} och orsakat ${fragment(fields, 'effect', 'kroppsskada eller smärta')}`,
+  ],
 })
 
 const olagaHot = makeTemplate({
@@ -211,12 +222,9 @@ const olagaHot = makeTemplate({
     source('Högsta domstolen, Det filmade hotet', 'https://www.domstol.se/globalassets/filer/domstol/hogstadomstolen/avgoranden/2025/b-5190-24.pdf', 'B 5190-24, punkterna 6–10 och 13–19', '2025-05-22', 'Hotets innebörd och sammanhang, mottagarens kännedom och uppsåt. Fallet gällde ett vidareförmedlat hot och en tidigare straffskala.'),
   ],
   describe: (fields) => [
-    'Du misstänks ha hotat ' + fragment(fields, 'target', 'mottagaren') + ' genom ' + fragment(fields, 'delivery', 'hur hotet kom fram') + '.',
-    'Enligt misstanken framförde du följande: ' + fragment(fields, 'threat', 'hotets innehåll') + '.',
-    'Hotet gällde enligt övningsuppgifterna ' + fragment(fields, 'threatAct', 'den brottsliga gärning som hotet gällde') + '.',
-    'Omständigheten som enligt misstanken gjorde hotet allvarligt var följande: ' + fragment(fields, 'fearFacts', 'varför hotet kunde framkalla allvarlig rädsla') + '.',
-    intentSentence(fields),
-  ].join(' '),
+    `hotat ${fragment(fields, 'target', 'mottagaren')} genom ${fragment(fields, 'delivery', 'hur hotet kom fram')} och där framfört följande innebörd – ${fragment(fields, 'threat', 'hotets innehåll')}`,
+    `Hotet ska ha gällt ${fragment(fields, 'threatAct', 'den brottsliga gärning som hotet gällde')} och varit ägnat att framkalla allvarlig rädsla (${fragment(fields, 'fearFacts', 'varför hotet kunde framkalla allvarlig rädsla')})`,
+  ],
 })
 
 function theft(ringa: boolean): OffenceTemplate {
@@ -250,14 +258,13 @@ function theft(ringa: boolean): OffenceTemplate {
       source('Brottsbalken', brb, '8 kap. 1–2, 4, 4 a, 5 och 8 §§ samt 23 kap. 7 §', '8 kap. 2 § SFS 2017:442. 8 kap. 4 § SFS 2026:1318 från 2026-08-01. 23 kap. 7 § SFS 2026:94 från 2026-07-01.', 'Kontrollerat tillgrepp, skada, tillägnelseuppsåt och gränser mot övriga tillgreppsbrott. Tillägnande åt annan kräver egen mall.'),
       source('Högsta domstolen, Ringa stöld-gränsen II', 'https://rattspraxis.etjanst.domstol.se/sok/publicering/e1e20923-a835-4d4c-a15c-7d9042ee85c2?domstolskod=HDO', 'NJA 2025 s. 1024, mål B 712-25', '2025-10-30', 'Värdegränsen för ordinära butikstillgrepp sattes till 1 500 kronor. Övriga omständigheter ska också beaktas.'),
     ],
-    describe: (fields) => [
-      'Du misstänks ha tagit ' + fragment(fields, 'property', 'egendomen') + ', som tillhörde ' + fragment(fields, 'owner', 'vem egendomen tillhörde') + '.',
-      'Så här ska tillgreppet ha gått till: ' + fragment(fields, 'action', 'hur tillgreppet gick till') + '.',
-      'Om rätten att ta egendomen anges följande: ' + fragment(fields, 'noPermission', 'varför tagandet var olovligt') + '.',
-      'Enligt misstanken innebar tillgreppet ' + fragment(fields, 'loss', 'påstådd skada') + '.',
-      fields.value?.trim() ? 'Det angivna värdet är ' + fragment(fields, 'value', 'värdet') + '.' : '',
-      intentSentence(fields),
-    ].filter(Boolean).join(' '),
+    describe: (fields) => {
+      const value = noticeFragment(fields.value)
+      return [
+        `tagit ${fragment(fields, 'property', 'egendomen')}${value ? ` (uppgivet värde ${value})` : ''} som tillhörde ${fragment(fields, 'owner', 'vem egendomen tillhörde')} (${fragment(fields, 'action', 'hur tillgreppet gick till')})`,
+        `Tagandet ska ha varit olovligt (${fragment(fields, 'noPermission', 'varför tagandet var olovligt')}) och ha inneburit ${fragment(fields, 'loss', 'påstådd skada')}`,
+      ]
+    },
   })
 }
 
@@ -290,11 +297,9 @@ const skadegorelse = makeTemplate({
     source('Högsta domstolen, B 19-13', 'https://www.domstol.se/hogsta-domstolen/avgoranden2/2015/36406/', 'NJA 2015 s. 199', '2015-04-02', 'Olovlig avverkning på annans fastighet bedömdes som skadegörelse av normalgraden. Avgörandet behandlar även hur skadan värderades.'),
   ],
   describe: (fields) => [
-    'Du misstänks ha ' + fragment(fields, 'action', 'handlingen') + '.',
-    'Det gällde ' + fragment(fields, 'property', 'egendomen') + ' och ska ha orsakat ' + fragment(fields, 'damage', 'den fysiska följden') + '.',
-    'Det ska ha påverkat en rätt som ' + fragment(fields, 'rightsHolder', 'rättsinnehavaren') + ' hade till egendomen. Omständigheten beskrivs så här: ' + fragment(fields, 'detriment', 'hur den andras rätt påverkades') + '.',
-    intentSentence(fields),
-  ].join(' '),
+    fragment(fields, 'action', 'handlingen'),
+    `Handlingen ska ha orsakat ${fragment(fields, 'damage', 'den fysiska följden')} på ${fragment(fields, 'property', 'egendomen')} till men för den rätt som ${fragment(fields, 'rightsHolder', 'rättsinnehavaren')} hade till egendomen (${fragment(fields, 'detriment', 'hur den andras rätt påverkades')})`,
+  ],
 })
 
 const classificationList = source(
@@ -375,14 +380,15 @@ function narkotikabrott(innehav: boolean): OffenceTemplate {
       source('Högsta domstolen, Det delvis förbrukade narkotikainnehavet', 'https://www.domstol.se/hogsta-domstolen/avgoranden2/2017/35512/', 'NJA 2017 s. 415', '2017-05-19', 'Bruk av narkotika ur ett straffbart eget innehav kan omfattas av innehavsbrottet.'),
       source('Högsta domstolen, Den andra sortens narkotika', 'https://www.domstol.se/globalassets/filer/domstol/hogstadomstolen/avgoranden/2021/b-978-20.pdf', 'NJA 2021 s. 3, punkterna 8–15', '2021-02-22', 'Bruk av ett preparat konsumeras inte av straffbart innehav av ett annat preparat enligt det kontrollerade avgörandet.'),
     ],
-    describe: (fields) => [
-      'Du misstänks ha ' + (innehav ? 'innehaft ' : 'brukat ') + fragment(fields, 'substance', 'preparatet') + '.',
-      'Enligt misstanken gick det till så här: ' + fragment(fields, 'action', innehav ? 'vad innehavet bestod i' : 'vad det egna bruket bestod i') + '.',
-      fields.amount?.trim() ? 'Den uppgivna mängden är ' + fragment(fields, 'amount', 'mängden') + '.' : '',
-      fields.permission === 'without' ? 'Enligt misstanken skedde det olovligen.' : '',
-      'Om tillstånd eller ordination anges följande: ' + fragment(fields, 'permissionFacts', 'tillstånd eller ordination') + '.',
-      intentSentence(fields),
-    ].filter(Boolean).join(' '),
+    describe: (fields) => {
+      const amount = noticeFragment(fields.amount)
+      const action = innehav ? 'innehaft' : 'brukat'
+      const unlawful = fields.permission === 'without' ? 'olovligen ' : ''
+      return [
+        `${unlawful}${action} ${fragment(fields, 'substance', 'preparatet')}${amount ? ` (uppgiven mängd ${amount})` : ''} (${fragment(fields, 'action', innehav ? 'vad innehavet bestod i' : 'vad det egna bruket bestod i')})`,
+        `Uppgiften om tillstånd eller ordination är följande (${fragment(fields, 'permissionFacts', 'tillstånd eller ordination')})`,
+      ]
+    },
     review: (fields) => {
       const items = reviewPermission(fields, 'Tillåten hantering eller ordinerat bruk har angetts. Det behöver stämmas av mot påståendet om olovlighet.')
       if (normalize(fields.substance) && !unknown(fields.substance) && !substances.includes(normalize(fields.substance))) {
@@ -436,12 +442,11 @@ const olovligKorning = makeTemplate({
     source('Högsta domstolen, Giltigt körkort', 'https://www.domstol.se/globalassets/filer/domstol/hogstadomstolen/avgoranden/2024/b-1103-23.pdf', 'Mål B 1103-23', '2024-04-03', 'Ett formellt gällande körkort vid körningen kunde inte bortses från, även om det förvärvats under felaktiga förutsättningar i det prövade fallet.'),
   ],
   describe: (fields) => [
-    'Du misstänks ha fört en personbil, närmare beskriven så här: ' + fragment(fields, 'vehicle', 'personbilen') + '.',
-    'Körningen ska ha gått till så här: ' + fragment(fields, 'driving', 'förandet') + '.',
-    fields.licence === 'missing' ? 'Enligt misstanken saknade du giltig behörighet B vid färden.' : '',
-    'Om din behörighet anges följande: ' + fragment(fields, 'licenceFacts', 'uppgifter om behörighet vid körningen') + '.',
-    intentSentence(fields),
-  ].filter(Boolean).join(' '),
+    `fört en personbil (${fragment(fields, 'vehicle', 'personbilen')}) på den angivna färden (${fragment(fields, 'driving', 'förandet')})`,
+    fields.licence === 'missing'
+      ? `Du ska ha saknat giltig behörighet B vid färden (${fragment(fields, 'licenceFacts', 'uppgifter om behörighet vid körningen')})`
+      : `Uppgiften om din behörighet vid färden är följande (${fragment(fields, 'licenceFacts', 'uppgifter om behörighet vid körningen')})`,
+  ],
   review: (fields) => {
     if (fields.licence === 'valid') {
       return [{ status: 'contradiction', fieldIds: ['licence'], message: 'Giltig behörighet B har angetts. Det går emot mallens påstående om bristande behörighet.' }]
@@ -575,18 +580,16 @@ const rattfylleriAlkohol = makeTemplate({
     const results = alcoholMeasurements
       .filter(({ fieldId }) => fields[fieldId]?.trim())
       .map(({ fieldId, timeId, sample, unit }) => {
-        const time = fields[timeId]?.trim() ? ' vid provtiden ' + fragment(fields, timeId, 'provtid') : ''
+        const time = noticeFragment(fields[timeId])
         const value = fragment(fields, fieldId, 'provresultat')
-        if (unknown(value)) return 'Resultatet från ' + sample + time + ' anges som ' + value + '.'
-        return 'Enligt övningsuppgifterna visade ' + sample + time + ' ' + value + (decimal(value) === undefined ? '' : ' ' + unit) + '.'
+        const measurement = decimal(value) === undefined ? value : `${value.replace('.', ',')} ${unit}`
+        return `${sample}${time ? ` taget ${time}` : ''} uppges ha gett resultatet ${measurement}`
       })
+    const concentration = results.length ? results.join(' och ') : '[uppgift saknas om blodalkohol eller evidensprov i utandningsluft]'
     return [
-      'Du misstänks ha fört ' + fragment(fields, 'vehicle', 'fordonet') + '. Körningen ska ha gått till så här: ' + fragment(fields, 'driving', 'förandet') + '.',
-      'Före färden uppges du ha ' + fragment(fields, 'intake', 'alkoholintaget') + '.',
-      results.length > 0 ? results.join(' ') : '[uppgift saknas om blodalkohol eller evidensprov i utandningsluft]',
-      'Om kopplingen till färden anges följande: ' + fragment(fields, 'concentrationTiming', 'koncentrationen under eller efter färden') + '.',
-      intentSentence(fields),
-    ].join(' ')
+      `fört ${fragment(fields, 'vehicle', 'fordonet')} på den angivna färden (${fragment(fields, 'driving', 'förandet')}) efter att ha ${fragment(fields, 'intake', 'alkoholintaget')}`,
+      `Koncentrationsuppgiften (${concentration}) knyts till färden genom följande uppgift (${fragment(fields, 'concentrationTiming', 'koncentrationen under eller efter färden')})`,
+    ]
   },
   review: reviewAlcohol,
 })
@@ -631,16 +634,14 @@ const rattfylleriNarkotika = makeTemplate({
     classificationList,
     source('Regeringens proposition Drograttfylleri och sjöfylleri', 'https://www.riksdagen.se/sv/dokument-och-lagar/dokument/proposition/drograttfylleri-och-sjofylleri_gm0343/html/', 'Prop. 1998/99:43, avsnitt 5.2 och författningskommentaren till 4 §', '1998/99', 'Kontrollerat kravet på ett narkotiskt ämne i blod och att föraren ska ha uppsåt till narkotikaintaget.'),
   ],
-  describe: (fields) => [
-    'Du misstänks ha fört ' + fragment(fields, 'vehicle', 'fordonet') + '. Körningen ska ha gått till så här: ' + fragment(fields, 'driving', 'förandet') + '.',
-    'Före färden uppges du ha ' + fragment(fields, 'intake', 'narkotikaintaget') + '.',
-    'Det ämne som uppges ha påvisats i blodet är ' + fragment(fields, 'bloodSubstance', 'ämnet i blodet') + '.',
-    'Om blodanalysen anges följande: ' + fragment(fields, 'bloodReport', 'blodanalysen') + '.',
-    fields.bloodSampleTime?.trim() ? 'Uppgiven tid för blodprovet är ' + fragment(fields, 'bloodSampleTime', 'provtiden') + '.' : '',
-    fields.permission === 'without' ? 'Enligt övningsuppgifterna skedde intaget utan eller utanför behörig ordination.' : '',
-    'Om ordinationen anges följande: ' + fragment(fields, 'permissionFacts', 'ordination') + '.',
-    intentSentence(fields),
-  ].filter(Boolean).join(' '),
+  describe: (fields) => {
+    const time = noticeFragment(fields.bloodSampleTime)
+    const ordination = fields.permission === 'without' ? ' utan eller utanför behörig ordination' : ''
+    return [
+      `fört ${fragment(fields, 'vehicle', 'fordonet')} på den angivna färden (${fragment(fields, 'driving', 'förandet')}) efter att ha ${fragment(fields, 'intake', 'narkotikaintaget')}${ordination} (${fragment(fields, 'permissionFacts', 'ordination')})`,
+      `Blodprovet${time ? ` taget ${time}` : ''} ska ha påvisat ${fragment(fields, 'bloodSubstance', 'ämnet i blodet')} med följande koppling till färden (${fragment(fields, 'bloodReport', 'blodanalysen')})`,
+    ]
+  },
   review: (fields) => {
     const items = reviewPermission(fields, 'Intag enligt behörig ordination har angetts. Det omfattas av ordinationsundantaget i 4 § andra stycket.')
     if (normalize(fields.bloodSubstance) && !unknown(fields.bloodSubstance) && !activeBloodSubstances.includes(normalize(fields.bloodSubstance))) {
@@ -669,6 +670,8 @@ export const templates: OffenceTemplate[] = [
 
 export const templateById = Object.fromEntries(templates.map((template) => [template.id, template]))
 
-export function describeTemplate(template: OffenceTemplate, fields: Record<string, string>): string {
-  return template.describe(fields)
+export function describeTemplate(template: OffenceTemplate, fields: Record<string, string>) {
+  const [conduct, particulars] = template.describe(fields)
+  const intent = intentClause(fields)
+  return [conduct, `${particulars}${intent.startsWith('[') ? ' ' : ', och '}${intent}`] as const
 }
