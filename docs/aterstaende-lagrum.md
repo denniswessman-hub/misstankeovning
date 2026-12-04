@@ -119,4 +119,4 @@ Börja med närliggande utbyggnad av 3 kap. 5–6 §§, 4 kap. 5 och 7 §§, 8 k
 [brb1604]: https://svenskforfattningssamling.se/sites/default/files/sfs/2026-08/SFS2026-1604.pdf
 [brb1976]: https://www.svenskforfattningssamling.se/doc/20261976.html
 [nsl]: https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/narkotikastrafflag-196864_sfs-1968-64/
-[tbl]: https://data.riksdagen.se/dokument/sfs-1951-649.html
+[tbl]: https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/lag-1951649-om-straff-for-vissa-trafikbrott_sfs-1951-649/

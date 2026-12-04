@@ -1,4 +1,6 @@
-export type LawId = 'BrB' | 'NSL' | 'TBL'
+import { laws } from './model.ts'
+
+export type LawId = keyof typeof laws
 
 export interface TemplateField {
   id: string
@@ -57,9 +59,9 @@ export interface OffenceTemplate {
 }
 
 const checkedOn = '2026-12-02'
-const brb = 'https://data.riksdagen.se/dokument/sfs-1962-700.html'
-const nsl = 'https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/narkotikastrafflag-196864_sfs-1968-64/'
-const tbl = 'https://data.riksdagen.se/dokument/sfs-1951-649.html'
+const brb = laws.BrB.url
+const nsl = laws.NSL.url
+const tbl = laws.TBL.url
 const drivingLicence = 'https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/korkortslag-1998488_sfs-1998-488/'
 
 function source(label: string, url: string, provision: string, effectiveFrom: string, scope: string): SourceCheck {
@@ -75,7 +77,7 @@ const defenceSource = source(
   'Nödvärn, nöd, excess, samtycke och uppenbart ursäktlig straffrättsvillfarelse. Bedömningen kräver omständigheterna i det enskilda fallet.',
 )
 const temporalSource = source(
-  'Lag om införande av brottsbalken', 'https://data.riksdagen.se/dokument/sfs-1964-163.html', '5 § första och andra styckena', 'SFS 1964:163',
+  'Lag om införande av brottsbalken', 'https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/lag-1964163-om-inforande-av-brottsbalken_sfs-1964-163/', '5 § första och andra styckena', 'SFS 1964:163',
   'Gärningsdagens lag, förbud mot retroaktiv straffskärpning och regeln om senare mildare lag. Mallens datumintervall är en produktgräns.',
 )
 const minimumPenaltySource = source(

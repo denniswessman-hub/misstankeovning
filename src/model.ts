@@ -4,9 +4,9 @@ export const contentVersion = '0.1.0';
 export const lawCheckedOn = '2026-12-02';
 
 export const laws = {
-  BrB: { name: 'Brottsbalken', sfs: '1962:700', url: 'https://data.riksdagen.se/dokument/sfs-1962-700.html' },
+  BrB: { name: 'Brottsbalken', sfs: '1962:700', url: 'https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/brottsbalk-1962700_sfs-1962-700/' },
   NSL: { name: 'Narkotikastrafflagen', sfs: '1968:64', url: 'https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/narkotikastrafflag-196864_sfs-1968-64/' },
-  TBL: { name: 'Trafikbrottslagen', sfs: '1951:649', url: 'https://data.riksdagen.se/dokument/sfs-1951-649.html' },
+  TBL: { name: 'Trafikbrottslagen', sfs: '1951:649', url: 'https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/lag-1951649-om-straff-for-vissa-trafikbrott_sfs-1951-649/' },
 } as const;
 
 export interface OffenceTime {
